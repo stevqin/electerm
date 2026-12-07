@@ -82,6 +82,54 @@ const makeAddon = async () => {
   return { addon, written }
 }
 
+describe('saved sudo password prompt', () => {
+  test('tracks a split sudo prompt and expires it when the shell returns', async () => {
+    const { addon } = await makeAddon()
+    addon.writeToTerminal('admin@server:~$ sudo -v\r\n[sudo] pass')
+    addon.writeToTerminal('word for admin: ')
+    assert.equal(addon.sudoPasswordPrompt?.username, 'admin')
+    addon.writeToTerminal('\r\nadmin@server:~$ ')
+    assert.equal(addon.sudoPasswordPrompt, null)
+  })
+
+  test('typing into a sudo prompt prevents filling over the manual input', async () => {
+    const { addon } = await makeAddon()
+    addon._sendData = () => {}
+    addon.writeToTerminal('[sudo] password for admin: ')
+    assert.ok(addon.sudoPasswordPrompt)
+    addon.sendToServer('a')
+    assert.equal(addon.sudoPasswordPrompt, null)
+    assert.equal(addon._passwordPromptDetected, true)
+  })
+
+  test('submits only the current prompt and drops stale clicks after a retry or disconnect', async () => {
+    const { addon } = await makeAddon()
+    const sent = []
+    addon.socket.readyState = 1
+    addon.socket.send = data => sent.push(data)
+    await addon._initBase()
+    addon.writeToTerminal('[sudo] password for admin: ')
+    const first = addon.sudoPasswordPrompt
+    assert.equal(addon.sendSudoPassword(first, 'fixture'), true)
+    addon.writeToTerminal('Sorry, try again.\r\n[sudo] password for admin: ')
+    const retry = addon.sudoPasswordPrompt
+    assert.notEqual(retry, first)
+    assert.equal(addon.sendSudoPassword(first, 'fixture'), false)
+    assert.equal(addon.sendSudoPassword(retry, 'fixture'), true)
+    assert.deepEqual(sent, ['fixture\r', 'fixture\r'])
+    addon.writeToTerminal('[sudo] password for admin: ')
+    const last = addon.sudoPasswordPrompt
+    addon.dispose()
+    assert.equal(addon.sendSudoPassword(last, 'fixture'), false)
+  })
+
+  test('ordinary password prompts do not offer the saved sudo password', async () => {
+    const { addon } = await makeAddon()
+    addon.writeToTerminal('Other application Password: ')
+    assert.equal(addon.sudoPasswordPrompt, null)
+  })
+})
+
 describe('output suppression', () => {
   test('a second suppression replaces the first instead of overlapping', async () => {
     const { addon } = await makeAddon()
