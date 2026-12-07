@@ -160,6 +160,25 @@
     border-top 1px solid var(--main-lighter)
     border-bottom none
 
+.sudo-password-picker
+  box-sizing border-box
+  min-width 0
+  overflow-y auto
+  max-width 680px
+  .suggestion-item
+    display block
+    width 100%
+    border 0
+    background transparent
+    font inherit
+    text-align start
+    white-space normal
+    overflow-wrap anywhere
+    span
+      display block
+    &:hover, &:focus-visible
+      background var(--main-lighter)
+
 .terminal-suggestions-list
   flex 1
   overflow-x hidden
