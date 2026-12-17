@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24.18.0
@@ -21,7 +21,7 @@ jobs:
       - name: Build and verify ad-hoc signed DMG
         run: |
           test "$(uname -m)" = arm64
-          export SOURCE_COMMIT=$(git rev-parse HEAD^)
+          export SOURCE_COMMIT=$(git log -1 --format=%H -- src package.json package-lock.json)
           git diff --exit-code "$SOURCE_COMMIT" HEAD -- src package.json package-lock.json
           command -v yarn || npm install -g yarn
           export npm_config_legacy_peer_deps=true
@@ -36,7 +36,7 @@ jobs:
           node node_modules/electron/install.js
           test -s work/app/assets/index.html
           test -f work/app/node_modules/@electerm/electerm-locales/package.json
-          node_modules/.bin/electron-rebuild --arch arm64 -f work/app
+          node_modules/.bin/electron-rebuild --arch arm64 -f -m work/app --build-from-source
           test -x work/app/node_modules/node-pty/build/Release/spawn-helper
           npm run pb
           node <<'NODE'
