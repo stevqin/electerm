@@ -1,0 +1,74 @@
+name: Package Electerm for Apple Silicon
+on:
+  push:
+    branches: [packaging/macos-arm64]
+permissions:
+  contents: read
+jobs:
+  dmg:
+    if: github.repository == 'stevqin/electerm'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+          cache: npm
+      - name: Build and verify ad-hoc signed DMG
+        run: |
+          test "$(uname -m)" = arm64
+          export SOURCE_COMMIT=$(git rev-parse HEAD^)
+          git diff --exit-code "$SOURCE_COMMIT" HEAD -- src package.json package-lock.json
+          command -v yarn || npm install -g yarn
+          export npm_config_legacy_peer_deps=true
+          npm ci --no-audit --no-fund
+          npm run clean
+          npm run compile
+          mkdir -p work/app
+          cp package-lock.json work/app/
+          npm run prepare-file
+          set -euo pipefail
+          export WORKFLOW_NAME=mac-arm
+          node node_modules/electron/install.js
+          test -s work/app/assets/index.html
+          test -f work/app/node_modules/@electerm/electerm-locales/package.json
+          node_modules/.bin/electron-rebuild --arch arm64 -f work/app
+          test -x work/app/node_modules/node-pty/build/Release/spawn-helper
+          npm run pb
+          node <<'NODE'
+          const fs = require('fs')
+          const config = require('./electron-builder.json')
+          config.electronVersion = require('electron/package.json').version
+          config.electronDist = 'node_modules/electron/dist'
+          config.buildVersion = require('./package.json').version + '.3'
+          config.npmRebuild = false
+          Object.assign(config.mac, {
+            identity: '-', notarize: false,
+            extendInfo: { ElectermSourceCommit: process.env.SOURCE_COMMIT }
+          })
+          fs.writeFileSync('electron-builder.json', JSON.stringify(config))
+          NODE
+          node_modules/.bin/electron-builder --mac dir --arm64 --publish never
+          app=dist/mac-arm64/electerm.app
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract ElectermSourceCommit raw "$app/Contents/Info.plist")" = "$SOURCE_COMMIT"
+          mkdir dmg
+          ditto "$app" dmg/electerm.app
+          ln -s /Applications dmg/Applications
+          file="electerm-$(node -p "require('./package.json').version")-${SOURCE_COMMIT:0:8}-mac-arm64.dmg"
+          hdiutil create -volname electerm -srcfolder dmg -format UDZO "$file"
+          hdiutil verify "$file"
+          shasum -a 256 "$file" | tee "$file.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electerm-mac-arm64
+          path: |
+            *.dmg
+            *.dmg.sha256
+          compression-level: 0
+          if-no-files-found: error
+
