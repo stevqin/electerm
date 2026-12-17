@@ -1,5 +1,4 @@
 import { debounce } from 'lodash-es'
-import getSourceBookmark from '../../../common/get-source-bookmark.js'
 import { refsStatic } from '../../common/ref.js'
 import {
   emptyTypedLine,
@@ -247,53 +246,27 @@ export const suggestionsMixin = {
     this.showPendingPasswordSuggestions()
   },
 
-  getSudoPasswordBookmark () {
-    const prompt = this.attachAddon?.sudoPasswordPrompt
-    const tab = this.props.tab
-    if (!prompt || !this.isSsh() || this.props.activeTabId !== tab.id ||
-      window.store.activeTabId !== tab.id || this.state.sessionStopped ||
-      this.onClose || !this.isElementVisible()) {
-      return
-    }
-    const bookmark = getSourceBookmark(tab, window.store)
-    if (bookmark?.password && bookmark.host === tab.host &&
-      Number(bookmark.port || 22) === Number(tab.port || 22) &&
-      bookmark.username === tab.username && tab.username === prompt.username) {
-      return bookmark
-    }
-  },
-
   showPendingPasswordSuggestions () {
-    if (!this.isSsh()) {
-      if (this.attachAddon?._passwordPromptDetected && this.canShowSuggestions() &&
-        !this.state.sessionStopped && this.isElementVisible()) {
-        const cursorPos = this.getCursorPosition()
-        if (cursorPos) refsStatic.get('terminal-suggestions')?.openPasswordSuggestions(cursorPos)
-      }
+    if (
+      !this.attachAddon?._passwordPromptDetected ||
+      !this.canShowSuggestions() ||
+      this.state.sessionStopped ||
+      !this.isElementVisible()
+    ) {
       return
     }
-    const bookmark = this.getSudoPasswordBookmark()
-    if (!bookmark) return
     const cursorPos = this.getCursorPosition()
     if (cursorPos) {
-      refsStatic.get('terminal-suggestions')?.openPasswordSuggestions(cursorPos, {
-        terminal: this,
-        addon: this.attachAddon,
-        prompt: this.attachAddon.sudoPasswordPrompt,
-        account: `${bookmark.username}@${bookmark.host}:${bookmark.port || 22}`
-      })
+      refsStatic
+        .get('terminal-suggestions')
+        ?.openPasswordSuggestions(cursorPos)
     }
-  },
-
-  onSudoPasswordPromptCancelled () {
-    refsStatic.get('terminal-suggestions')?.closePasswordSuggestions(this)
   },
 
   onPasswordPromptCancelled () {
     window.store.clearTabPasswordPrompt(this.props.tab.id)
-    this.onSudoPasswordPromptCancelled()
     const suggestions = refsStatic.get('terminal-suggestions')
-    if (!this.isSsh() && suggestions?.state.passwordMode && !suggestions.state.passwordContext) {
+    if (suggestions?.state?.passwordMode) {
       this.closeSuggestions()
     }
   },

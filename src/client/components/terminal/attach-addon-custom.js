@@ -1,5 +1,5 @@
 import { loadAttachAddon } from './xterm-loader.js'
-import { promptText, stripAnsi } from './automation/strip-ansi.js'
+import { promptText } from './automation/strip-ansi.js'
 
 // Cursor-positioning sequences stripped from the head of surviving output
 // after a drop. These are either relative (ESC[nA rewinds n rows) or restore
@@ -217,7 +217,6 @@ export default class AttachAddonCustom {
     this._lastOutputLine = ''
     this._outputLineTruncated = false
     this._passwordPromptDetected = false
-    this.sudoPasswordPrompt = null
     this._pendingEchoCheck = null
     this._echoCheckTimer = null
     // Write coalescing: terminal output is buffered and flushed on a short
@@ -278,7 +277,6 @@ export default class AttachAddonCustom {
         // window only focus events can arrive independently of output.
         const report = this._pendingWrite ? isTerminalReport(data) : data === ESC + '[I' || data === ESC + '[O'
         if (typeof data === 'string' && data && !report) {
-          this.clearSudoPasswordPrompt()
           this.term?.parent?.startupQueue?.cancelExpect?.(this)
         }
         base._sendData(data)
@@ -533,7 +531,6 @@ export default class AttachAddonCustom {
       // Server sent data back while we were waiting → echo is ON → not password
       if (str.includes(this._pendingEchoCheck.char)) {
         this._passwordPromptDetected = false
-        this.clearSudoPasswordPrompt()
         this._lastOutputLine = ''
         this._outputLineTruncated = false
         clearTimeout(this._echoCheckTimer)
@@ -666,16 +663,8 @@ export default class AttachAddonCustom {
     if (!this.outputSuppressed) this._handleEchoDetection(str)
     let tapData = str
     const passwordLine = this._passwordPromptLine(str)
-    const sudoUser = this._lastOutputLine.includes('[sudo]')
-      ? /^\[sudo\]\s+password\s+for\s+([^\s:]+):\s*$/i.exec(stripAnsi(this._lastOutputLine).trim())?.[1]
-      : undefined
-    const newSudoPrompt = sudoUser && !this._passwordPromptDetected
-    if (this.sudoPasswordPrompt && sudoUser !== this.sudoPasswordPrompt.username) {
-      this.clearSudoPasswordPrompt()
-    }
-    if ((passwordLine || newSudoPrompt) && !this._passwordPromptDetected) {
+    if (passwordLine && !this._passwordPromptDetected) {
       this._passwordPromptDetected = true
-      if (newSudoPrompt) this.sudoPasswordPrompt = { username: sudoUser }
       term.parent?.startupQueue?.pauseForPassword(this)
       setTimeout(() => {
         if (this._passwordPromptDetected) this.term?.parent?.onPasswordPromptDetected?.()
@@ -683,7 +672,7 @@ export default class AttachAddonCustom {
       if (this.suppressTimeout) {
         // A trigger can answer a split prompt. Give it the complete prompt
         // line while keeping earlier lines of suppressed script echo out.
-        if (this.outputSuppressed) tapData = passwordLine || this._lastOutputLine
+        if (this.outputSuppressed) tapData = passwordLine
         this.stopOutputSuppression(false)
       }
     }
@@ -863,23 +852,6 @@ export default class AttachAddonCustom {
     }
   }
 
-  clearSudoPasswordPrompt = () => {
-    if (this.sudoPasswordPrompt) {
-      this.sudoPasswordPrompt = null
-      this._lastOutputLine = ''
-      this.term?.parent?.onSudoPasswordPromptCancelled?.()
-    }
-  }
-
-  sendSudoPassword = (prompt, password) => {
-    if (!prompt || this.sudoPasswordPrompt !== prompt || this.disposed || this.socket.readyState !== 1) {
-      return false
-    }
-    this.clearSudoPasswordPrompt()
-    this._sendData(password + '\r')
-    return true
-  }
-
   sendToServer = (data) => {
     // xterm sends focus, cursor-position and device-attribute reports through
     // onData too. ConPTY requests them before the first PowerShell prompt.
@@ -888,7 +860,6 @@ export default class AttachAddonCustom {
       this._sendData(data)
       return
     }
-    this.clearSudoPasswordPrompt()
     this._lastInputTime = Date.now()
     this._trackPendingInput(data)
     // Start echo detection when password prompt is suspected
@@ -1022,7 +993,6 @@ export default class AttachAddonCustom {
     this.disposed = true
     if (this._socket.onTerminalDrain === this._drainOutput) this._socket.onTerminalDrain = null
     this.term?.parent?.startupQueue?.cancelExpect?.(this)
-    this.clearSudoPasswordPrompt()
     this._stopKeepalive()
     clearTimeout(this._echoCheckTimer)
     this._echoCheckTimer = null
