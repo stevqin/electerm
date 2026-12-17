@@ -38,6 +38,8 @@ jobs:
           test -f work/app/node_modules/@electerm/electerm-locales/package.json
           node_modules/.bin/electron-rebuild --arch arm64 -f -m work/app --build-from-source
           test -x work/app/node_modules/node-pty/build/Release/spawn-helper
+          # Ad-hoc signatures have no team ID for matching Electron libraries.
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' src/build/entitlements.plist
           npm run pb
           node <<'NODE'
           const fs = require('fs')
@@ -56,6 +58,7 @@ jobs:
           app=dist/mac-arm64/electerm.app
           codesign --verify --deep --strict "$app"
           test "$(plutil -extract ElectermSourceCommit raw "$app/Contents/Info.plist")" = "$SOURCE_COMMIT"
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/electerm" -e 'require("./dist/mac-arm64/electerm.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/build/Release/pty.node"); console.log(process.versions.electron)'
           mkdir dmg
           ditto "$app" dmg/electerm.app
           ln -s /Applications dmg/Applications
