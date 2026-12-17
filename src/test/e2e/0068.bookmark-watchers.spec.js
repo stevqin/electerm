@@ -8,9 +8,9 @@
 const { _electron: electron, test } = require('@playwright/test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
 const appOptions = require('./common/app-options')
+const { currentTestRoot } = require('./common/launch-options')
 const extendClient = require('./common/client-extend')
 const delay = require('./common/wait')
 const {
@@ -18,49 +18,41 @@ const {
   startTestSshServer,
   stopTestSshServer,
   TEST_PASSWORD,
-  TEST_PORT,
   TEST_USERNAME
 } = require('../integration/lib/ssh-test-server')
 
-const execCommands = []
+let execCommands = []
 let sshServer
 let fixtureRoot
-let profileRoot
 
 test.setTimeout(180000)
 
-test.beforeAll(async () => {
-  ensureKnownHostsEntry(TEST_PORT)
-  fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'electerm-watcher-fixture-'))
-  profileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'electerm-watcher-profile-'))
+// A jail and a command log per test: the second test asserts that no exec ran
+// at all, so it must not inherit the first test's server or its history.
+test.beforeEach(async () => {
+  execCommands = []
+  fixtureRoot = fs.mkdtempSync(path.join(currentTestRoot().root, 'electerm-watcher-fixture-'))
   sshServer = await startTestSshServer({
-    port: TEST_PORT,
+    port: 0,
     rootDir: fixtureRoot,
     onExec: command => execCommands.push(command)
   })
 })
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   if (sshServer) {
     await stopTestSshServer(sshServer)
+    sshServer = null
   }
-  for (const dir of [fixtureRoot, profileRoot]) {
-    if (dir) {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
+  if (fixtureRoot) {
+    fs.rmSync(fixtureRoot, { recursive: true, force: true })
+    fixtureRoot = null
   }
 })
 
 async function launchApp () {
-  const app = await electron.launch({
-    ...appOptions,
-    args: [...appOptions.args, `--user-data-dir=${profileRoot}`],
-    env: {
-      ...appOptions.env,
-      DATA_PATH: path.join(profileRoot, 'data'),
-      XDG_CONFIG_HOME: path.join(profileRoot, 'config')
-    }
-  })
+  ensureKnownHostsEntry(sshServer.address().port, console.log, appOptions.env.HOME)
+  const app = await electron.launch(appOptions)
   let page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded').catch(() => {})
   await delay(1000)
@@ -114,7 +106,7 @@ test('watchers saved on a bookmark drive the monitor bar and info panel', async 
     await page.fill('#ssh-form_host', '127.0.0.1')
     await page.fill('#ssh-form_username', TEST_USERNAME)
     await page.fill('#ssh-form_password', TEST_PASSWORD)
-    await page.fill('#ssh-form_port', String(TEST_PORT))
+    await page.fill('#ssh-form_port', String(sshServer.address().port))
 
     // the watcher section lives on its own tab, next to triggers
     assert.equal(await page.locator('.setting-wrap .ant-tabs-tab', { hasText: 'Watchers' }).count(), 1)
@@ -251,7 +243,7 @@ test('a bookmark can disable all monitor execs while the global bar is enabled',
     await page.fill('#ssh-form_host', '127.0.0.1')
     await page.fill('#ssh-form_username', TEST_USERNAME)
     await page.fill('#ssh-form_password', TEST_PASSWORD)
-    await page.fill('#ssh-form_port', String(TEST_PORT))
+    await page.fill('#ssh-form_port', String(sshServer.address().port))
     const form = page.locator('#ssh-form')
     await form.getByRole('tab', { name: 'Watchers', exact: true }).click()
     await addWatcher(page, { name: 'Uptime', command: 'echo watcher-uptime', interval: 1 })

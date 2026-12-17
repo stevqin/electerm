@@ -35,6 +35,7 @@ import {
 import * as ls from '../common/safe-local-storage'
 import { exclude } from 'manate'
 import initSettingItem from '../common/init-setting-item'
+import { loadLayoutSplits } from './layout'
 
 const e = window.translate
 
@@ -73,6 +74,7 @@ export default () => {
     bookmarkGroups: getDefaultBookmarkGroups([]),
     _config: {},
     terminalThemes: [],
+    themePreview: null,
     itermThemes: exclude([]),
     currentBookmarkGroupId: defaultBookmarkGroupId,
     expandedKeys: ls.getItemJSON(expandedKeysLsKey, [
@@ -113,8 +115,8 @@ export default () => {
     showChatSessions: false,
 
     // sftp
+    splitPaneFocus: null,
     fileOperation: fileOperationsMap.cp, // cp or mv
-    pauseAllTransfer: false,
     transferTab: 'transfer',
     transferHistory: [],
     fileTransfers: [],
@@ -130,6 +132,7 @@ export default () => {
       }
     }),
     layout,
+    layoutSplits: loadLayoutSplits(),
     prevLayout: layout,
     resizeTrigger: 0,
     currentLayoutBatch: 0,
@@ -272,6 +275,7 @@ export default () => {
     // widgets
     widgets: [],
     widgetInstances: [],
+    widgetTheme: null,
     autoRunWidgets: [],
     // name of the installed password manager widget, '' without one (the
     // bookmark form shows "Ignore password manager" with one)

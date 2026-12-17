@@ -32,6 +32,7 @@ import {
 import { decideSessionEnd } from '../session-end.js'
 import { openBookmarkSession } from '../../../common/bookmark-password.js'
 import getSourceBookmark from '../../../common/get-source-bookmark.js'
+import { serialEncoding } from '../../bookmark-form/common/encodes.js'
 
 // Expands \n \t \r \\ and \xHH hex byte escapes, used to let users type
 // control bytes (e.g. \x01 = Ctrl+A) in the serial "closeSequence" field.
@@ -86,6 +87,7 @@ export const socketMixin = {
   },
 
   async remoteInit (term = this.term) {
+    this.oscTitleStopped = false
     this.setState({
       loading: true,
       terminalError: null,
@@ -170,6 +172,10 @@ export const socketMixin = {
     // Renderer-only state can contain a large serialized screen and must not
     // cross the process boundary as part of the SSH connection options.
     delete opts._reloadState
+    delete opts.runScripts
+    if (termType === terminalSerialType) {
+      opts.encode = serialEncoding(this.props.tab.encode)
+    }
     if (isLocalType) {
       // The local pty is spawned in this directory (server/session-local.js),
       // so the bookmark value - and, when the bookmark has none, the global
@@ -252,6 +258,12 @@ export const socketMixin = {
     this.clearUserTypeExit()
     this.resetTypedLine()
     this.sessionExit = null
+    // Only SSH shells get a shareToken, and only desktop ports pace output.
+    const flowControlled = desktop && !!r.shareToken
+    term.displayRaw = displayRaw
+    term.loadAddon(
+      new KeywordHighlighterAddon(keywords, () => this.props.config.disableKeywordHighlight, flowControlled)
+    )
     const socket = openSocket(r)
     socket.onclose = this.oncloseSocket
     socket.onerror = this.onerrorSocket
@@ -317,10 +329,6 @@ export const socketMixin = {
     // size forever. Sending explicitly here, keyed off the real pid,
     // guarantees the remote pty/ssh channel is told the true current size.
     resizeTerm(this.pid, term.cols, term.rows)
-    term.displayRaw = displayRaw
-    term.loadAddon(
-      new KeywordHighlighterAddon(keywords, () => this.props.config.disableKeywordHighlight)
-    )
   },
 
   handleError ({ message: errorMessage, from, srcId }) {
@@ -415,7 +423,7 @@ export const socketMixin = {
   },
 
   broadcastSocketData (data) {
-    if (!this.isActiveTerminal() || !this.props.broadcastInput) {
+    if (this.sendingBatchInput || !this.isActiveTerminal() || !this.props.broadcastInput) {
       return
     }
 
@@ -438,6 +446,10 @@ export const socketMixin = {
     if (this.onClose || this.props.tab.enableSsh === false) {
       return
     }
+    // The stopped pane may stay open, but its process status is no longer live.
+    this.oscTitleStopped = true
+    this.onOscTitleChange?.cancel()
+    window.store.updateTab(this.props.tab.id, { oscTitle: undefined })
     this.setStatus(
       statusMap.error
     )

@@ -15,6 +15,7 @@ import {
   AimOutlined
 } from '@ant-design/icons'
 import { refs } from '../common/ref.js'
+import message from '../common/message'
 import NormalBuffer from './normal-buffer.jsx'
 import createDefaultLogPath from '../../common/default-log-path.js'
 import SearchResultBar from './terminal-search-bar'
@@ -107,7 +108,7 @@ class Term extends Component {
     refs.add(this.id, this)
     this.currentInput = ''
     // Owns the shell integration injection + cd + runScripts sequence.
-    this.startupQueue = new StartupQueue(this, { detectRemoteShell, hasStartupPrompt })
+    this.startupQueue = new StartupQueue(this, { detectRemoteShell, hasStartupPrompt, warn: message.warning })
   }
 
   domRef = createRef()
@@ -256,18 +257,9 @@ class Term extends Component {
     ) {
       this.refreshTriggers()
     }
-    const themeChanged = !isEqual(
-      this.props.themeConfig,
-      prevProps.themeConfig
-    )
-    // Also detect theme ID changes. Two different themes might share the
-    // same terminal colour config but have different UI colours (--main),
-    // which means the WebGL background needs to change even though
-    // themeConfig (terminal colours) is identical.
-    const themeIdChanged = prevProps.config?.theme !== this.props.config?.theme
-    if ((themeChanged || themeIdChanged) && this.term) {
+    if (this.term && !isEqual(this.props.themeConfig, prevProps.themeConfig)) {
       this.registerTerminalColorQueryHandlers(this.term, this.props.themeConfig)
-      this.applyTerminalTheme(true)
+      this.applyTerminalTheme()
     }
     // Reconcile visibility after every React commit, unconditionally: a tab
     // that just got hidden must release WebGL here even when shouldChange is
@@ -281,6 +273,7 @@ class Term extends Component {
   componentWillUnmount () {
     this.fileSessionLifetime?.abort()
     this._openSuggestionsDebounced?.cancel()
+    this.onOscTitleChange?.cancel()
     // Renderer lifecycle first: it must stop reacting (and stop holding the
     // GPU context) before the terminal and socket it only borrows go away.
     // Only renderer resources are released here: socket.close() and
@@ -320,8 +313,6 @@ class Term extends Component {
       this._notifyOnDataDebounced?.cancel?.()
     } catch (_) {}
     this._notifyOnDataDebounced = null
-    window.cancelAnimationFrame(this.timers.themeRaf)
-    this.timers.themeRaf = null
     Object.keys(this.timers).forEach(k => {
       clearTimeout(this.timers[k])
       clearInterval(this.timers[k])

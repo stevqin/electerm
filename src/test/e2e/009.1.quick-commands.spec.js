@@ -48,10 +48,20 @@ describe('quick commands', function () {
       store.editQuickCommandItem(command.id)
       return command.id
     })
-    await client.locator('.setting-tabs-quick-commands #commands_0_command').fill('ls -a')
-    await client.click('.setting-tabs-quick-commands button[type="submit"]')
-    await client.waitForFunction(id =>
-      window.store.quickCommands.find(q => q.id === id)?.commands[0].command === 'ls -a', id)
+    const settings = client.locator('.setting-tabs-quick-commands')
+    const editor = settings.locator('#commands_0_command')
+    const script = Array.from({ length: 100 }, (_, i) => 'echo ' + i).join('\n')
+    await editor.fill(script)
+    await client.waitForFunction(() => {
+      const el = document.querySelector('.setting-tabs-quick-commands #commands_0_command')
+      const scrollbar = window.getComputedStyle(el, '::-webkit-scrollbar')
+      return el.scrollHeight > el.clientHeight && parseFloat(scrollbar.width) > 0
+    }, null, { timeout: 5000 })
+    const save = settings.locator('.setting-row-left button[type="submit"]')
+    await expect(save).toBeInViewport()
+    await save.click()
+    await client.waitForFunction(({ id, script }) =>
+      window.store.quickCommands.find(q => q.id === id)?.commands[0].command === script, { id, script })
     await client.evaluate(() => {
       window.store.updateTab(window.store.activeTabId, {
         quickCommands: [
@@ -100,10 +110,7 @@ describe('quick commands', function () {
   })
 
   it('stages multi-step edits to legacy commands in the bookmark form', async () => {
-    const app = await electron.launch({
-      ...appOptions,
-      env: { ...appOptions.env, DATA_PATH: it.info().outputPath('data') }
-    })
+    const app = await electron.launch(appOptions)
     try {
       const page = await app.firstWindow()
       await page.waitForFunction(() => window.store?.configLoaded)
@@ -155,7 +162,7 @@ describe('quick commands', function () {
         window.store.bookmarks.find(b => b.id === 'qm-test-bookmark').quickCommands
       )
       expect((await readSaved())[0].commands).equal(undefined)
-      await bookmark.getByRole('button', { name: e('save'), exact: true }).click()
+      await bookmark.locator('.bf-actions').getByText(e('save'), { exact: true }).click()
       await page.waitForFunction(() => window.store.bookmarks
         .find(b => b.id === 'qm-test-bookmark').quickCommands[0].commands?.length === 2)
       const commands = await readSaved()

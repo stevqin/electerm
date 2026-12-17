@@ -16,10 +16,10 @@ const { test: it, expect } = require('@playwright/test')
 const { describe } = it
 const http = require('http')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const delay = require('./common/wait')
 const baseAppOptions = require('./common/app-options')
+const { currentTestRoot } = require('./common/launch-options')
 const extendClient = require('./common/client-extend')
 const configureMockAI = require('./common/configure-mock-ai')
 const { setupSshConnection } = require('./common/common')
@@ -28,13 +28,11 @@ const {
   stopTestSshServer,
   ensureKnownHostsEntry,
   TEST_USERNAME,
-  TEST_PASSWORD,
-  TEST_PORT
+  TEST_PASSWORD
 } = require('../integration/lib/ssh-test-server')
 
 it.setTimeout(240000)
 
-const AI_PORT = 43439
 const MISSING_PATH = '/definitely-not-here-' + Date.now() + '.txt'
 
 // Stub provider: the first call asks for sftp_read_file on a missing path, the
@@ -76,8 +74,9 @@ function startStubAI () {
       }))
     })
   })
-  return new Promise((resolve) => {
-    server.listen(AI_PORT, '127.0.0.1', () => resolve({ server, calls }))
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve({ server, calls }))
   })
 }
 
@@ -87,30 +86,16 @@ describe('AI agent sftp_read_file', function () {
   let electronApp
   let client
   let sftpRoot
-  let dataDir
 
-  it.beforeAll(async () => {
-    sftpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'electerm-agent-sftp-'))
-    fs.writeFileSync(path.join(sftpRoot, 'hello.txt'), 'hello sftp world\n')
-    sshServer = await startTestSshServer({ rootDir: sftpRoot, port: TEST_PORT })
-    ensureKnownHostsEntry(TEST_PORT)
-    stub = await startStubAI()
-  })
-
-  it.afterAll(async () => {
-    if (stub) stub.server.close()
-    if (sshServer) await stopTestSshServer(sshServer)
-    if (sftpRoot) fs.rmSync(sftpRoot, { recursive: true, force: true })
-    if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true })
-  })
-
+  // The jail and the stub provider are per test: the second test counts the
+  // provider calls, so it must not see the first test's.
   it.beforeEach(async () => {
-    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'electerm-agent-data-'))
-    const appOptions = {
-      ...baseAppOptions,
-      env: { ...baseAppOptions.env, DATA_PATH: dataDir }
-    }
-    electronApp = await electron.launch(appOptions)
+    sftpRoot = fs.mkdtempSync(path.join(currentTestRoot().root, 'electerm-agent-sftp-'))
+    fs.writeFileSync(path.join(sftpRoot, 'hello.txt'), 'hello sftp world\n')
+    sshServer = await startTestSshServer({ rootDir: sftpRoot, port: 0 })
+    stub = await startStubAI()
+    ensureKnownHostsEntry(sshServer.address().port, console.log, baseAppOptions.env.HOME)
+    electronApp = await electron.launch(baseAppOptions)
     client = await electronApp.firstWindow()
     extendClient(client, electronApp)
     await delay(4000)
@@ -118,6 +103,9 @@ describe('AI agent sftp_read_file', function () {
 
   it.afterEach(async () => {
     if (electronApp) await electronApp.close()
+    if (stub) stub.server.close()
+    if (sshServer) await stopTestSshServer(sshServer)
+    if (sftpRoot) fs.rmSync(sftpRoot, { recursive: true, force: true })
   })
 
   // Connect an SSH tab to the in-process test server and open the SFTP pane --
@@ -127,7 +115,7 @@ describe('AI agent sftp_read_file', function () {
       host: '127.0.0.1',
       username: TEST_USERNAME,
       password: TEST_PASSWORD,
-      port: String(TEST_PORT)
+      port: String(sshServer.address().port)
     })
     await client.click('.session-current .term-sftp-tabs .type-tab', 1)
     await delay(3000)
@@ -165,7 +153,7 @@ describe('AI agent sftp_read_file', function () {
       window.localStorage.setItem('ai-chat-mode', 'agent')
     })
     await client.evaluate(configureMockAI, {
-      baseURLAI: `http://127.0.0.1:${AI_PORT}`,
+      baseURLAI: `http://127.0.0.1:${stub.server.address().port}`,
       modelAI: 'stub',
       apiKeyAI: 'stub-key'
     })

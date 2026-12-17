@@ -20,6 +20,7 @@ import settingExtend from './setting'
 import sidebarExtend from './sidebar'
 import sysMenuExtend from './system-menu'
 import tabExtend from './tab'
+import layoutExtend from './layout'
 import uiThemeExtend from './ui-theme'
 import terminalThemeExtend from './terminal-theme'
 import transferHistoryExtend from './transfer-history'
@@ -37,6 +38,7 @@ import deepCopy from 'json-deep-copy'
 import getBrand from '../components/ai/get-brand'
 import {
   settingMap,
+  terminalFtpType,
   terminalSshConfigType,
   paneMap,
   staticNewItemTabs,
@@ -192,6 +194,16 @@ class Store {
       return window.translate('quickCommands')
     }
     return createTitle(window.store.currentTab)
+  }
+
+  get inActiveFileManager () {
+    const { currentTab: tab, showModal, splitPaneFocus } = this
+    if (!tab || showModal || tab.enableSftp === false) return false
+    if (tab.type === terminalFtpType) return true
+    const pane = tab.sshSftpSplitView && splitPaneFocus?.id === tab.id
+      ? splitPaneFocus.pane
+      : tab.pane
+    return pane === paneMap.fileManager
   }
 
   get inActiveTerminal () {
@@ -367,6 +379,7 @@ settingExtend(Store)
 sidebarExtend(Store)
 sysMenuExtend(Store)
 tabExtend(Store)
+layoutExtend(Store)
 terminalThemeExtend(Store)
 uiThemeExtend(Store)
 transferHistoryExtend(Store)

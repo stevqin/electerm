@@ -7,6 +7,7 @@ import {
   loadUnicode11Addon,
   loadImageAddon
 } from '../xterm-loader.js'
+import { isEqual, throttle } from 'lodash-es'
 import { CommandTrackerAddon } from '../command-tracker-addon.js'
 import { Osc52Addon } from '../osc52-addon.js'
 import { rendererTypes } from '../../../common/constants.js'
@@ -36,7 +37,7 @@ export const initMixin = {
     // Always start with the built-in DOM renderer's theme: the terminal begins
     // on DOM, and the lifecycle controller activates WebGL lazily once it is
     // really visible and re-applies the theme there.
-    const tc = this.getRendererThemeConfig(themeConfig, rendererTypes.dom)
+    const tc = this.getRendererThemeConfig(rendererTypes.dom)
     const Terminal = await loadTerminal()
     const term = new Terminal({
       allowProposedApi: true,
@@ -54,7 +55,6 @@ export const initMixin = {
     })
 
     term.parent = this
-    term.onSelectionChange(this.onSelection)
     term.open(this.domRef.current, true)
     this.registerTerminalColorQueryHandlers(term, themeConfig)
     this.fixSelectionColors(term)
@@ -89,6 +89,29 @@ export const initMixin = {
     this.searchAddon = new SearchAddon({
       highlightLimit: termSearchHighlightLimit
     })
+    // Search selects matches synchronously, including when output or a resize
+    // refreshes the results. Keep mouse copying active between searches.
+    let searching = false
+    const endSearch = () => { searching = false }
+    this.searchAddon.onBeforeSearch(() => {
+      searching = true
+      // An invalid regex can throw before the addon fires onAfterSearch.
+      queueMicrotask(endSearch)
+    })
+    this.searchAddon.onAfterSearch(() => {
+      endSearch()
+      // xterm's clearSelection leaves its last notified range cached. Forget
+      // the search range so selecting the same text by hand still fires an
+      // event, without changing the visible selection or search position.
+      const selection = term._core?._selectionService
+      if (selection?._oldSelectionStart && term.hasSelection()) {
+        selection._oldSelectionStart = undefined
+        selection._oldSelectionEnd = undefined
+      }
+    })
+    term.onSelectionChange(() => {
+      if (!searching) this.onSelection()
+    })
     const LigaturesAddon = await loadLigaturesAddon()
     const ligtureAddon = new LigaturesAddon()
     this.searchAddon.onDidChangeResults(this.onSearchResultsChange)
@@ -111,9 +134,25 @@ export const initMixin = {
       term.loadAddon(this.imageAddon)
     }
     term.onData(this.onData)
+    // OSC 0/2: a program (shell, agent) reports its status in the window title.
+    // Mirror it onto the tab, throttled so a spinner does not redraw the tab
+    // bar on every frame (#4731).
+    this.onOscTitleChange = throttle(title => {
+      const { tab } = this.props
+      if (!this.onClose && !this.oscTitleStopped && tab.oscTitle !== title) {
+        window.store.updateTab(tab.id, { oscTitle: title })
+      }
+    }, 300)
+    term.onTitleChange(this.onOscTitleChange)
     term.options.mouseEventsRequireAlt = !!this.props.config.mouseEventsRequireAlt
     term.options.scrollOnEraseInDisplay = !!this.props.config.scrollOnEraseInDisplay
     this.term = term
+    // The theme can change while addons load, before componentDidUpdate
+    // has a terminal to refresh.
+    if (!isEqual(themeConfig, this.props.themeConfig)) {
+      this.registerTerminalColorQueryHandlers(term, this.props.themeConfig)
+      this.applyTerminalTheme()
+    }
     term.onSelectionChange(this.onSelectionChange)
     term.attachCustomKeyEventHandler(this.handleKeyboardEvent.bind(this))
     this.initOsc8LinkHandler(term)

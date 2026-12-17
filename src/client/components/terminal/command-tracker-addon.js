@@ -29,6 +29,7 @@ export class CommandTrackerAddon {
     this.executedCommand = '' // Last executed command
     this.lastExitCode = null
     this.cwd = ''
+    this.powerShellVersion = null
     this.shellIntegrationActive = false
 
     // Event callbacks for shell integration events
@@ -94,12 +95,17 @@ export class CommandTrackerAddon {
     if (!marker) return
     this.promptMarker = marker
     const capture = () => {
+      const buf = term.buffer.active
+      const sameRow = buf.baseY + buf.cursorY === marker.line
+      const text = sameRow && buf.getLine(marker.line)?.translateToString(true, 0, buf.cursorX).trimEnd()
+      // PowerShell emits OSC A before returning the prompt text. ConPTY can
+      // deliver those in separate writes. Stop as soon as the prompt appears.
+      if (!atEnd && sameRow && !text) return
       this.promptParsed?.dispose()
       this.promptParsed = null
-      const buf = term.buffer.active
-      if (buf.baseY + buf.cursorY !== marker.line) return
+      if (!sameRow) return
       this.promptColumn = buf.cursorX
-      this.promptText = buf.getLine(marker.line)?.translateToString(true, 0, buf.cursorX).trimEnd()
+      this.promptText = text
     }
     if (atEnd) capture()
     else this.promptParsed = term.onWriteParsed?.(capture)
@@ -217,7 +223,9 @@ export class CommandTrackerAddon {
         }
         break
       }
-      // Add more properties as needed
+      case 'PowerShellVersion':
+        this.powerShellVersion = /^\d{1,5}(?:\.\d{1,10}){1,3}$/.test(value) ? value : null
+        break
     }
   }
 
